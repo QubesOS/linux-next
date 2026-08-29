@@ -4391,6 +4391,77 @@ static int reset_qualcomm_modem(struct pci_dev *pdev, bool probe)
 	return 0;
 }
 
+#define PCI_DEVICE_ID_INTEL_I219LM 0x550A
+#define PCI_DEVICE_ID_INTEL_I219V_REV10 0x15BC
+#define I219_PCI_MSI_POS 0xd0
+#define I219_PCI_AF_POS 0xe0
+
+/* FLR fixup for Intel I219LM and Intel I219-V (rev 10) Ethernet controller.
+ * The device does support FLR, has the relevant registers in the config space,
+ * but fails to link them to the pci caps list. Fix it by linking them
+ * manually, so the standard pci_af_flr() will find it. The fixup needs to be
+ * repeated after reset, so do that in probe stage.
+ * The fixup will be visible via sysfs, which is intended side effect so that
+ * libvirt can see FLR as supported too.
+ */
+static void fixup_intel_i219_flr(struct pci_dev *dev)
+{
+	int pos;
+	u8 cap;
+
+	pos = pci_find_capability(dev, PCI_CAP_ID_AF);
+	if (pos)
+		return;
+
+	/*
+	 * If not found, check if we can find it - the last listed cap should
+	 * be MSI at 0xd0 (I219_PCI_MSI_POS), and AF should be at 0xe0
+	 * (I219_PCI_AF_POS).
+	 */
+
+	pos = pci_find_capability(dev, PCI_CAP_ID_MSI);
+	if (pos != I219_PCI_MSI_POS)
+		return;
+
+	pci_read_config_byte(dev, pos + PCI_CAP_LIST_NEXT, &cap);
+	/*
+	 * Linked to something else already? Already linked to PCI_AF was
+	 * handled earlier.
+	 */
+	if (cap)
+		return;
+	/* Check if PCI_AF indeed is at I219_PCI_AF_POS. */
+	pci_read_config_byte(dev, I219_PCI_AF_POS, &cap);
+	if (cap != PCI_CAP_ID_AF)
+		return;
+
+	/* All sanity checks done, link the cap */
+	pci_write_config_byte(dev, pos + PCI_CAP_LIST_NEXT, I219_PCI_AF_POS);
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_I219LM,
+			 fixup_intel_i219_flr);
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_I219V_REV10,
+			 fixup_intel_i219_flr);
+
+static int reset_i219_dev(struct pci_dev *dev, bool probe)
+{
+	int ret;
+
+	/* Ensure AF FLR is visible before using it */
+	if (!probe)
+		fixup_intel_i219_flr(dev);
+
+	/* Call normal FLR, but re-apply fixup_intel_i219_flr() afterwards. */
+	ret = pci_af_flr(dev, probe);
+	if (ret)
+		return ret;
+
+	if (!probe)
+		fixup_intel_i219_flr(dev);
+
+	return 0;
+}
+
 static const struct pci_dev_reset_methods pci_dev_reset_methods[] = {
 	{ PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82599_SFP_VF,
 		 reset_intel_82599_sfp_virtfn },
@@ -4409,6 +4480,10 @@ static const struct pci_dev_reset_methods pci_dev_reset_methods[] = {
 	{ PCI_VENDOR_ID_QCOM, 0x0308, reset_qualcomm_modem }, /* SDX62/SDX65 modems */
 	{ PCI_VENDOR_ID_QCOM, 0x1103, reset_qualcomm_wlan },  /* WCN6855 WLAN */
 	{ PCI_VENDOR_ID_QCOM, 0x1107, reset_qualcomm_wlan },  /* WCN7850 WLAN */
+	{ PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_I219LM,
+		reset_i219_dev },
+	{ PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_I219V_REV10,
+		reset_i219_dev },
 	{ 0 }
 };
 

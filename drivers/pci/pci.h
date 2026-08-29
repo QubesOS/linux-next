@@ -1272,6 +1272,7 @@ void pcie_reset_lbms(struct pci_dev *port);
 #else
 static inline void pcie_reset_lbms(struct pci_dev *port) {}
 #endif
+int pci_af_flr(struct pci_dev *dev, bool probe);
 
 struct pci_dev_reset_methods {
 	u16 vendor;

@@ -243,7 +243,7 @@ static int pcistub_get_gsi_from_sbdf(unsigned int sbdf)
 	gsi = psdev->gsi;
 	pcistub_device_put(psdev);
 
-	return gsi;
+	return gsi == -1 ? -ENOENT : gsi;
 }
 #endif
 
@@ -456,7 +456,7 @@ static int pcistub_init_device(struct pcistub_device *psdev)
 	}
 
 #ifdef CONFIG_XEN_ACPI
-	if (xen_initial_domain() && xen_pvh_domain()) {
+	if (xen_initial_domain() && xen_pvh_domain() && dev->pin) {
 		err = xen_acpi_get_gsi_info(dev, &gsi, &trigger, &polarity);
 		if (err) {
 			dev_err(&dev->dev, "Fail to get gsi info!\n");
@@ -1049,6 +1049,7 @@ static struct pci_driver xen_pcibk_pci_driver = {
 	.probe = pcistub_probe,
 	.remove = pcistub_remove,
 	.err_handler = &xen_pcibk_error_handler,
+	.driver.support_driver_override = true,
 };
 
 static inline int str_to_slot(const char *buf, int *domain, int *bus,

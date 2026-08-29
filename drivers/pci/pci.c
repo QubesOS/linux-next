@@ -4650,7 +4650,7 @@ int pcie_reset_flr(struct pci_dev *dev, bool probe)
 }
 EXPORT_SYMBOL_GPL(pcie_reset_flr);
 
-static int pci_af_flr(struct pci_dev *dev, bool probe)
+int pci_af_flr(struct pci_dev *dev, bool probe)
 {
 	int ret;
 	int pos;

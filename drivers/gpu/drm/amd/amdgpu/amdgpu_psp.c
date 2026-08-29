@@ -306,7 +306,7 @@ static int psp_early_init(struct amdgpu_ip_block *ip_block)
 		return -EINVAL;
 	}
 
-	adev->psp_timeout = 20000;
+	adev->psp_timeout = 50000;
 
 	psp_check_pmfw_centralized_cstate_management(psp);
 

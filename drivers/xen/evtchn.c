@@ -33,6 +33,8 @@
 
 #define pr_fmt(fmt) "xen:" KBUILD_MODNAME ": " fmt
 
+#include <linux/eventfd.h>
+#include <linux/file.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
@@ -43,6 +45,7 @@
 #include <linux/miscdevice.h>
 #include <linux/major.h>
 #include <linux/proc_fs.h>
+#include <linux/srcu.h>
 #include <linux/stat.h>
 #include <linux/poll.h>
 #include <linux/irq.h>
@@ -51,6 +54,7 @@
 #include <linux/cpu.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/workqueue.h>
 
 #include <xen/xen.h>
 #include <xen/events.h>
@@ -92,6 +96,331 @@ static void evtchn_free_ring(evtchn_port_t *ring)
 {
 	kvfree(ring);
 }
+
+static struct user_evtchn *find_evtchn(struct per_user_data *u,
+				       evtchn_port_t port);
+
+#ifdef CONFIG_XEN_DEV_EVTCHN_EVENTFD
+static struct workqueue_struct *evtchn_eventfd_cleanup_wq;
+static DEFINE_SPINLOCK(evtchn_eventfds_lock);
+DEFINE_STATIC_SRCU(evtchn_eventfds_srcu);
+static LIST_HEAD(evtchn_eventfds_list);
+
+struct evtchn_eventfd {
+	struct eventfd_ctx *eventfd;
+	evtchn_port_t port;
+	/* Owning file, for per-file lookup and teardown. */
+	struct per_user_data *user;
+	struct work_struct shutdown;
+	struct work_struct notify;
+	wait_queue_entry_t wait;
+	struct list_head list;
+	poll_table pt;
+};
+
+static bool evtchn_eventfd_is_active(struct evtchn_eventfd *keventfd)
+{
+	lockdep_assert_held(&evtchn_eventfds_lock);
+
+	return !list_empty(&keventfd->list);
+}
+
+static void evtchn_eventfd_deactivate(struct evtchn_eventfd *keventfd)
+{
+	lockdep_assert_held(&evtchn_eventfds_lock);
+
+	if (!evtchn_eventfd_is_active(keventfd))
+		return;
+
+	list_del_init(&keventfd->list);
+	queue_work(evtchn_eventfd_cleanup_wq, &keventfd->shutdown);
+}
+
+static void evtchn_eventfd_shutdown(struct work_struct *work)
+{
+	struct evtchn_eventfd *keventfd =
+		container_of(work, struct evtchn_eventfd, shutdown);
+	u64 cnt;
+
+	/* Make sure the eventfd has been initialized in the assign path. */
+	synchronize_srcu(&evtchn_eventfds_srcu);
+
+	/*
+	 * Once the wait queue entry is gone no new wakeup can queue
+	 * notification work; cancel whatever is already pending before
+	 * freeing.
+	 */
+	eventfd_ctx_remove_wait_queue(keventfd->eventfd, &keventfd->wait, &cnt);
+	cancel_work_sync(&keventfd->notify);
+	eventfd_ctx_put(keventfd->eventfd);
+	evtchn_put(keventfd->port);
+	kfree(keventfd);
+}
+
+static void evtchn_eventfd_notify(struct evtchn_eventfd *keventfd)
+{
+	notify_remote_via_evtchn(keventfd->port);
+}
+
+static void evtchn_eventfd_notify_work(struct work_struct *work)
+{
+	struct evtchn_eventfd *keventfd =
+		container_of(work, struct evtchn_eventfd, notify);
+
+	evtchn_eventfd_notify(keventfd);
+}
+
+static int evtchn_eventfd_wakeup(wait_queue_entry_t *wait, unsigned int mode,
+				 int sync, void *key)
+{
+	struct evtchn_eventfd *keventfd =
+		container_of(wait, struct evtchn_eventfd, wait);
+	__poll_t flags = key_to_poll(key);
+
+	if (flags & EPOLLIN) {
+		u64 cnt;
+
+		eventfd_ctx_do_read(keventfd->eventfd, &cnt);
+		/*
+		 * This callback runs under the eventfd waitqueue lock with
+		 * IRQs disabled, but notifying is a hypercall; defer it to
+		 * process context like KVM's irqfd does.  Collapsing multiple
+		 * signals into one pending work item loses nothing: the
+		 * remote pending bit stays set until the remote end consumes
+		 * it, so event channel notifications coalesce anyway.
+		 */
+		schedule_work(&keventfd->notify);
+	}
+
+	if (flags & EPOLLHUP) {
+		unsigned long irqflags;
+
+		spin_lock_irqsave(&evtchn_eventfds_lock, irqflags);
+		evtchn_eventfd_deactivate(keventfd);
+		spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+	}
+
+	return 0;
+}
+
+static void evtchn_eventfd_poll_func(struct file *file,
+				     wait_queue_head_t *wqh, poll_table *pt)
+{
+	struct evtchn_eventfd *keventfd =
+		container_of(pt, struct evtchn_eventfd, pt);
+
+	add_wait_queue_priority(wqh, &keventfd->wait);
+}
+
+static int evtchn_eventfd_assign(struct per_user_data *u,
+				 struct ioctl_evtchn_eventfd *op)
+{
+	struct evtchn_eventfd *keventfd, *tmp;
+	__poll_t events;
+	unsigned long irqflags;
+	int ret, idx;
+
+	if (!find_evtchn(u, op->port))
+		return -ENOTCONN;
+
+	CLASS(fd, f)(op->event_fd);
+	if (fd_empty(f))
+		return -EBADF;
+
+	keventfd = kzalloc_obj(*keventfd);
+	if (!keventfd)
+		return -ENOMEM;
+
+	keventfd->eventfd = eventfd_ctx_fileget(fd_file(f));
+	if (IS_ERR(keventfd->eventfd)) {
+		ret = PTR_ERR(keventfd->eventfd);
+		goto error_free;
+	}
+
+	keventfd->port = op->port;
+	keventfd->user = u;
+	ret = evtchn_get(keventfd->port);
+	if (ret)
+		goto error_eventfd;
+
+	INIT_WORK(&keventfd->shutdown, evtchn_eventfd_shutdown);
+	INIT_WORK(&keventfd->notify, evtchn_eventfd_notify_work);
+
+	/*
+	 * Install our own custom wake-up handling so we are notified via a
+	 * callback whenever someone signals the underlying eventfd.
+	 */
+	init_waitqueue_func_entry(&keventfd->wait, evtchn_eventfd_wakeup);
+	init_poll_funcptr(&keventfd->pt, evtchn_eventfd_poll_func);
+
+	spin_lock_irqsave(&evtchn_eventfds_lock, irqflags);
+
+	list_for_each_entry(tmp, &evtchn_eventfds_list, list) {
+		if (tmp->user == u && keventfd->eventfd == tmp->eventfd) {
+			ret = -EBUSY;
+			spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+			goto error_evtchn;
+		}
+	}
+
+	idx = srcu_read_lock(&evtchn_eventfds_srcu);
+	list_add_tail(&keventfd->list, &evtchn_eventfds_list);
+	spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+
+	/*
+	 * Check if there was an event already pending on the eventfd before we
+	 * registered, and trigger it as if we didn't miss it. The eventfd
+	 * counter is consumed by the next wakeup.
+	 */
+	events = vfs_poll(fd_file(f), &keventfd->pt);
+	if (events & EPOLLIN)
+		evtchn_eventfd_notify(keventfd);
+
+	srcu_read_unlock(&evtchn_eventfds_srcu, idx);
+	return 0;
+
+error_evtchn:
+	evtchn_put(keventfd->port);
+error_eventfd:
+	eventfd_ctx_put(keventfd->eventfd);
+error_free:
+	kfree(keventfd);
+	return ret;
+}
+
+static int evtchn_eventfd_deassign(struct per_user_data *u,
+				   struct ioctl_evtchn_eventfd *op)
+{
+	struct evtchn_eventfd *keventfd;
+	struct eventfd_ctx *eventfd;
+	unsigned long irqflags;
+	int ret = -ENOENT;
+
+	if (!find_evtchn(u, op->port))
+		return -ENOTCONN;
+
+	CLASS(fd, f)(op->event_fd);
+	if (fd_empty(f))
+		return -EBADF;
+
+	eventfd = eventfd_ctx_fileget(fd_file(f));
+	if (IS_ERR(eventfd))
+		return PTR_ERR(eventfd);
+
+	spin_lock_irqsave(&evtchn_eventfds_lock, irqflags);
+
+	list_for_each_entry(keventfd, &evtchn_eventfds_list, list) {
+		if (keventfd->user == u && keventfd->eventfd == eventfd &&
+		    keventfd->port == op->port) {
+			evtchn_eventfd_deactivate(keventfd);
+			ret = 0;
+			break;
+		}
+	}
+
+	spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+
+	eventfd_ctx_put(eventfd);
+
+	if (ret)
+		return ret;
+
+	/*
+	 * Block until all outstanding shutdown jobs have completed so that no
+	 * more notifications can be sent once this function returns.
+	 */
+	flush_workqueue(evtchn_eventfd_cleanup_wq);
+
+	return 0;
+}
+
+/*
+ * Tear down all eventfd registrations belonging to @u.  Called from
+ * evtchn_release() before its ports are unbound, so that the shutdown
+ * jobs drop their port references while the bindings still exist.
+ * Blocks until no more notifications can be sent for @u's ports.
+ */
+static void evtchn_eventfd_release(struct per_user_data *u)
+{
+	struct evtchn_eventfd *keventfd, *tmp;
+	unsigned long irqflags;
+	bool found = false;
+
+	spin_lock_irqsave(&evtchn_eventfds_lock, irqflags);
+
+	list_for_each_entry_safe(keventfd, tmp, &evtchn_eventfds_list, list) {
+		if (keventfd->user == u) {
+			evtchn_eventfd_deactivate(keventfd);
+			found = true;
+		}
+	}
+
+	spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+
+	if (found)
+		flush_workqueue(evtchn_eventfd_cleanup_wq);
+}
+
+static long evtchn_ioctl_eventfd(struct per_user_data *u, void __user *uarg)
+{
+	struct ioctl_evtchn_eventfd op;
+
+	if (copy_from_user(&op, uarg, sizeof(op)))
+		return -EFAULT;
+
+	if (op.flags & ~EVTCHN_EVENTFD_FLAG_DEASSIGN)
+		return -EINVAL;
+
+	if (op.flags & EVTCHN_EVENTFD_FLAG_DEASSIGN)
+		return evtchn_eventfd_deassign(u, &op);
+
+	return evtchn_eventfd_assign(u, &op);
+}
+
+static int evtchn_eventfd_init(void)
+{
+	evtchn_eventfd_cleanup_wq =
+		alloc_workqueue("evtchn-eventfd-cleanup", WQ_PERCPU, 0);
+	if (!evtchn_eventfd_cleanup_wq)
+		return -ENOMEM;
+
+	return 0;
+}
+
+static void evtchn_eventfd_exit(void)
+{
+	struct evtchn_eventfd *keventfd, *tmp;
+	unsigned long irqflags;
+
+	spin_lock_irqsave(&evtchn_eventfds_lock, irqflags);
+
+	list_for_each_entry_safe(keventfd, tmp, &evtchn_eventfds_list, list)
+		evtchn_eventfd_deactivate(keventfd);
+
+	spin_unlock_irqrestore(&evtchn_eventfds_lock, irqflags);
+
+	destroy_workqueue(evtchn_eventfd_cleanup_wq);
+}
+#else
+static inline long evtchn_ioctl_eventfd(struct per_user_data *u,
+					void __user *uarg)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int evtchn_eventfd_init(void)
+{
+	return 0;
+}
+
+static inline void evtchn_eventfd_exit(void)
+{
+}
+
+static inline void evtchn_eventfd_release(struct per_user_data *u)
+{
+}
+#endif /* CONFIG_XEN_DEV_EVTCHN_EVENTFD */
 
 static unsigned int evtchn_ring_offset(struct per_user_data *u,
 				       unsigned int idx)
@@ -559,6 +888,10 @@ static long evtchn_ioctl(struct file *file,
 		break;
 	}
 
+	case IOCTL_EVTCHN_EVENTFD:
+		rc = evtchn_ioctl_eventfd(u, uarg);
+		break;
+
 	case IOCTL_EVTCHN_NOTIFY: {
 		struct ioctl_evtchn_notify notify;
 		struct user_evtchn *evtchn;
@@ -670,6 +1003,9 @@ static int evtchn_release(struct inode *inode, struct file *filp)
 	struct per_user_data *u = filp->private_data;
 	struct rb_node *node;
 
+	/* Drop eventfd registrations before unbinding their ports. */
+	evtchn_eventfd_release(u);
+
 	while ((node = u->evtchns.rb_node)) {
 		struct user_evtchn *evtchn;
 
@@ -708,10 +1044,15 @@ static int __init evtchn_init(void)
 	if (!xen_domain())
 		return -ENODEV;
 
+	err = evtchn_eventfd_init();
+	if (err)
+		return err;
+
 	/* Create '/dev/xen/evtchn'. */
 	err = misc_register(&evtchn_miscdev);
 	if (err != 0) {
 		pr_err("Could not register /dev/xen/evtchn\n");
+		evtchn_eventfd_exit();
 		return err;
 	}
 
@@ -723,6 +1064,7 @@ static int __init evtchn_init(void)
 static void __exit evtchn_cleanup(void)
 {
 	misc_deregister(&evtchn_miscdev);
+	evtchn_eventfd_exit();
 }
 
 module_init(evtchn_init);

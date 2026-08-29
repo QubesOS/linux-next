@@ -951,8 +951,8 @@ static void irqfd_inject(struct privcmd_kernel_irqfd *kirqfd)
 
 	/* Don't repeat the error message for consecutive failures */
 	if (rc && !kirqfd->error) {
-		pr_err("Failed to configure irq for guest domain: %d\n",
-		       kirqfd->dom);
+		pr_err("Failed to configure irq for guest domain %d: %d\n",
+		       kirqfd->dom, rc);
 	}
 
 	kirqfd->error = rc;
@@ -1197,7 +1197,9 @@ static irqreturn_t ioeventfd_interrupt(int irq, void *dev_id)
 
 	spin_lock(&kioreq->lock);
 	list_for_each_entry(kioeventfd, &kioreq->ioeventfds, list) {
-		if (ioreq->addr == kioeventfd->addr + VIRTIO_MMIO_QUEUE_NOTIFY &&
+		/* Check state again under lock to avoid racing userspace */
+		if (ioreq->state == STATE_IOREQ_READY &&
+		    ioreq->addr == kioeventfd->addr + VIRTIO_MMIO_QUEUE_NOTIFY &&
 		    ioreq->size == kioeventfd->addr_len &&
 		    (ioreq->data & QUEUE_NOTIFY_VQ_MASK) == kioeventfd->vq) {
 			/* Finish reading the request before claiming it. */

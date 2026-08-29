@@ -257,26 +257,6 @@ struct ioctl_gntdev_dmabuf_exp_from_refs {
 };
 
 /*
- * This will block until the dma-buf with the file descriptor @fd is
- * released. This is only valid for buffers created with
- * IOCTL_GNTDEV_DMABUF_EXP_FROM_REFS.
- *
- * If within @wait_to_ms milliseconds the buffer is not released
- * then -ETIMEDOUT error is returned.
- * If the buffer with the file descriptor @fd does not exist or has already
- * been released, then -ENOENT is returned. For valid file descriptors
- * this must not be treated as error.
- */
-#define IOCTL_GNTDEV_DMABUF_EXP_WAIT_RELEASED \
-	_IOC(_IOC_NONE, 'G', 10, \
-	     sizeof(struct ioctl_gntdev_dmabuf_exp_wait_released))
-struct ioctl_gntdev_dmabuf_exp_wait_released {
-	/* IN parameters */
-	__u32 fd;
-	__u32 wait_to_ms;
-};
-
-/*
  * Import a dma-buf with file descriptor @fd and export granted references
  * to the pages of that dma-buf into array @refs of size @count.
  */
@@ -310,6 +290,29 @@ struct ioctl_gntdev_dmabuf_imp_release {
 	/* IN parameters */
 	__u32 fd;
 	__u32 reserved;
+};
+
+/*
+ * This will assign @eventfd to fire a notification when the dma-buf with the
+ * file descriptor @buf_fd gets released. This is only valid for buffers
+ * created with IOCTL_GNTDEV_DMABUF_EXP_FROM_REFS.
+ *
+ * If the file descriptor @buf_fd or @eventfd does not exist, then
+ * -EBADF is returned.
+ * If the file descriptor @buf_fd is not a DMA-BUF or the file descriptor
+ * @eventfd is not an eventfd, -EINVAL is returned.
+ * If @buf_fd is a DMA-BUF but was not created with
+ * IOCTL_GNTDEV_DMABUF_EXP_FROM_REFS by this device, -ENOENT is returned.
+ * If @buf_fd already has an assigned release eventfd, -EBUSY is returned.
+ * If copying the ioctl argument from userspace fails, -EFAULT is returned.
+ */
+#define IOCTL_GNTDEV_DMABUF_EXP_SET_RELEASE_EVENTFD \
+	_IOC(_IOC_NONE, 'G', 13, \
+	     sizeof(struct ioctl_gntdev_dmabuf_exp_set_release_eventfd))
+struct ioctl_gntdev_dmabuf_exp_set_release_eventfd {
+	/* IN parameters */
+	__u32 buf_fd;
+	__u32 eventfd;
 };
 
 #endif /* __LINUX_PUBLIC_GNTDEV_H__ */
