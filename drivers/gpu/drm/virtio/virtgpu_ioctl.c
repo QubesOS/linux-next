@@ -545,9 +545,14 @@ static int verify_blob(struct virtio_gpu_device *vgdev,
 	params->blob_flags = rc_blob->blob_flags;
 	params->blob_hints = rc_blob->blob_hints;
 
-	if (vgdev->has_blob_alignment &&
-	    !IS_ALIGNED(params->size, vgdev->blob_alignment))
-		return -EINVAL;
+	/*
+	 * Blob sizes always implicitly rounded up to PAGE_SIZE by the
+	 * driver, userspace may be unaware of the host's alignment.
+	 * Round up to the larger of the host and guest page sizes.
+	 */
+	if (*host3d_blob && vgdev->has_blob_alignment)
+		params->size = ALIGN(params->size,
+				    max_t(u32, vgdev->blob_alignment, PAGE_SIZE));
 
 	return 0;
 }
