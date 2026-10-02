@@ -110,4 +110,27 @@ struct ioctl_evtchn_bind {
 	unsigned int port;
 };
 
+/* For ioctl_evtchn_eventfd::flags */
+#define EVTCHN_EVENTFD_FLAG_DEASSIGN (1 << 0)
+
+/*
+ * Register an eventfd which will notify @port when signalled.
+ *
+ * @port must be bound to this file descriptor, as for
+ * IOCTL_EVTCHN_NOTIFY. Deassigning an @event_fd which is not
+ * registered for @port fails with -ENOENT.  Registrations belonging
+ * to a file descriptor are torn down when it is closed.
+ */
+struct ioctl_evtchn_eventfd {
+	/* Event channel port to notify. */
+	unsigned int port;
+	/* Eventfd to listen on. */
+	unsigned int event_fd;
+	/* EVTCHN_EVENTFD_FLAG_* */
+	unsigned int flags;
+};
+
+#define IOCTL_EVTCHN_EVENTFD \
+	_IOW('E', 8, struct ioctl_evtchn_eventfd)
+
 #endif /* __LINUX_PUBLIC_EVTCHN_H__ */
