@@ -257,26 +257,6 @@ struct ioctl_gntdev_dmabuf_exp_from_refs {
 };
 
 /*
- * This will block until the dma-buf with the file descriptor @fd is
- * released. This is only valid for buffers created with
- * IOCTL_GNTDEV_DMABUF_EXP_FROM_REFS.
- *
- * If within @wait_to_ms milliseconds the buffer is not released
- * then -ETIMEDOUT error is returned.
- * If the buffer with the file descriptor @fd does not exist or has already
- * been released, then -ENOENT is returned. For valid file descriptors
- * this must not be treated as error.
- */
-#define IOCTL_GNTDEV_DMABUF_EXP_WAIT_RELEASED \
-	_IOC(_IOC_NONE, 'G', 10, \
-	     sizeof(struct ioctl_gntdev_dmabuf_exp_wait_released))
-struct ioctl_gntdev_dmabuf_exp_wait_released {
-	/* IN parameters */
-	__u32 fd;
-	__u32 wait_to_ms;
-};
-
-/*
  * Import a dma-buf with file descriptor @fd and export granted references
  * to the pages of that dma-buf into array @refs of size @count.
  */
