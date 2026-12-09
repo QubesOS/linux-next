@@ -97,6 +97,24 @@ void virtio_gpu_cleanup_object(struct virtio_gpu_object *bo)
 	}
 }
 
+void virtio_gpu_cleanup_object_work(struct work_struct *work)
+{
+	struct virtio_gpu_device *vgdev =
+		container_of(work, struct virtio_gpu_device, obj_cleanup_work);
+	struct virtio_gpu_object *bo;
+
+	spin_lock(&vgdev->obj_cleanup_lock);
+	while (!list_empty(&vgdev->obj_cleanup_list)) {
+		bo = list_first_entry(&vgdev->obj_cleanup_list,
+				      struct virtio_gpu_object, cleanup_node);
+		list_del(&bo->cleanup_node);
+		spin_unlock(&vgdev->obj_cleanup_lock);
+		virtio_gpu_cleanup_object(bo);
+		spin_lock(&vgdev->obj_cleanup_lock);
+	}
+	spin_unlock(&vgdev->obj_cleanup_lock);
+}
+
 static void virtio_gpu_free_object(struct drm_gem_object *obj)
 {
 	struct virtio_gpu_object *bo = gem_to_virtio_gpu_obj(obj);

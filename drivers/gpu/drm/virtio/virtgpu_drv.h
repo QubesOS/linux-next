@@ -125,6 +125,7 @@ struct virtio_gpu_object {
 	/* for restoration of objects after hibernation */
 	struct virtio_gpu_object_params params;
 	struct list_head restore_node;
+	struct list_head cleanup_node;
 };
 #define gem_to_virtio_gpu_obj(gobj) \
 	container_of((gobj), struct virtio_gpu_object, base.base)
@@ -300,6 +301,9 @@ struct virtio_gpu_device {
 	struct work_struct obj_free_work;
 	spinlock_t obj_free_lock;
 	struct list_head obj_free_list;
+	struct work_struct obj_cleanup_work;
+	spinlock_t obj_cleanup_lock;
+	struct list_head obj_cleanup_list;
 	struct mutex obj_restore_lock;
 	struct list_head obj_restore_list;
 
@@ -516,6 +520,7 @@ void virtio_gpu_fence_event_process(struct virtio_gpu_device *vdev,
 /* virtgpu_object.c */
 void virtio_gpu_remove_from_restore_list(struct virtio_gpu_object *bo);
 void virtio_gpu_cleanup_object(struct virtio_gpu_object *bo);
+void virtio_gpu_cleanup_object_work(struct work_struct *work);
 struct drm_gem_object *virtio_gpu_create_object(struct drm_device *dev,
 						size_t size);
 int virtio_gpu_object_create(struct virtio_gpu_device *vgdev,

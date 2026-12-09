@@ -697,7 +697,10 @@ static void virtio_gpu_cmd_unref_cb(struct virtio_gpu_device *vgdev,
 	bo = vbuf->resp_cb_data;
 	vbuf->resp_cb_data = NULL;
 
-	virtio_gpu_cleanup_object(bo);
+	spin_lock(&vgdev->obj_cleanup_lock);
+	list_add_tail(&bo->cleanup_node, &vgdev->obj_cleanup_list);
+	spin_unlock(&vgdev->obj_cleanup_lock);
+	schedule_work(&vgdev->obj_cleanup_work);
 }
 
 void virtio_gpu_cmd_unref_resource(struct virtio_gpu_device *vgdev,

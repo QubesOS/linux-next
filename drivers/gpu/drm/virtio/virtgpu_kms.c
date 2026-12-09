@@ -200,6 +200,10 @@ int virtio_gpu_init(struct virtio_device *vdev, struct drm_device *dev)
 		  virtio_gpu_array_put_free_work);
 	INIT_LIST_HEAD(&vgdev->obj_free_list);
 	spin_lock_init(&vgdev->obj_free_lock);
+	INIT_WORK(&vgdev->obj_cleanup_work,
+		  virtio_gpu_cleanup_object_work);
+	INIT_LIST_HEAD(&vgdev->obj_cleanup_list);
+	spin_lock_init(&vgdev->obj_cleanup_lock);
 	INIT_LIST_HEAD(&vgdev->obj_restore_list);
 	mutex_init(&vgdev->obj_restore_lock);
 	mutex_init(&vgdev->prime_import_lock);
@@ -366,6 +370,7 @@ void virtio_gpu_deinit(struct drm_device *dev)
 	flush_work(&vgdev->ctrlq.dequeue_work);
 	flush_work(&vgdev->cursorq.dequeue_work);
 	flush_work(&vgdev->config_changed_work);
+	flush_work(&vgdev->obj_cleanup_work);
 	virtio_reset_device(vgdev->vdev);
 	virtio_gpu_reclaim_vbufs(vgdev);
 	vgdev->vdev->config->del_vqs(vgdev->vdev);
