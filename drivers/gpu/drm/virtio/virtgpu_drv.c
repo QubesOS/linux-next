@@ -100,6 +100,13 @@ static int virtio_gpu_probe(struct virtio_device *vdev)
 	}
 
 	dma_set_max_seg_size(dev->dev, dma_max_mapping_size(dev->dev) ?: UINT_MAX);
+#ifdef CONFIG_TRANSPARENT_HUGEPAGE
+	ret = drm_gem_huge_mnt_create(dev, "within_size");
+	if (ret)
+		drm_warn(dev, "Can't use Transparent Hugepage (%d)\n", ret);
+	else if (drm_gem_get_huge_mnt(dev))
+		drm_info(dev, "Using Transparent Hugepage\n");
+#endif
 	ret = virtio_gpu_init(vdev, dev);
 	if (ret)
 		goto err_free;
