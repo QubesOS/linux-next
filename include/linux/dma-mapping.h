@@ -515,6 +515,10 @@ struct page *dma_alloc_pages(struct device *dev, size_t size,
 		dma_addr_t *dma_handle, enum dma_data_direction dir, gfp_t gfp);
 void dma_free_pages(struct device *dev, size_t size, struct page *page,
 		dma_addr_t dma_handle, enum dma_data_direction dir);
+struct page **dma_alloc_linear_pages(struct device *dev, size_t size,
+		dma_addr_t *dma_handle, gfp_t gfp);
+void dma_free_linear_pages(struct device *dev, size_t size,
+		struct page **pages, dma_addr_t dma_handle);
 int dma_mmap_pages(struct device *dev, struct vm_area_struct *vma,
 		size_t size, struct page *page);
 
