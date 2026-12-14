@@ -133,6 +133,16 @@
 #define VIRTIO_MMIO_SHM_BASE_LOW        0x0b8
 #define VIRTIO_MMIO_SHM_BASE_HIGH       0x0bc
 
+/* Driver-allocated command pool region, 64 bits in two halves.
+ * Written by the driver before queue setup when the device
+ * negotiates VIRTIO_GPU_F_QUBES_PAYLOAD_POOL; the device maps
+ * the range eagerly like the virtqueues themselves.
+ */
+#define VIRTIO_MMIO_POOL_BASE_LOW	0x0d0
+#define VIRTIO_MMIO_POOL_BASE_HIGH	0x0d4
+#define VIRTIO_MMIO_POOL_LEN_LOW	0x0d8
+#define VIRTIO_MMIO_POOL_LEN_HIGH	0x0dc
+
 /* Configuration atomicity value */
 #define VIRTIO_MMIO_CONFIG_GENERATION	0x0fc
 

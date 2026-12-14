@@ -536,6 +536,18 @@ static bool vm_get_shm_region(struct virtio_device *vdev,
 	return true;
 }
 
+static bool vm_set_pool_region(struct virtio_device *vdev, u64 base, u64 len)
+{
+	struct virtio_mmio_device *vm_dev = to_virtio_mmio_device(vdev);
+
+	writel((u32)base, vm_dev->base + VIRTIO_MMIO_POOL_BASE_LOW);
+	writel((u32)(base >> 32), vm_dev->base + VIRTIO_MMIO_POOL_BASE_HIGH);
+	writel((u32)len, vm_dev->base + VIRTIO_MMIO_POOL_LEN_LOW);
+	writel((u32)(len >> 32), vm_dev->base + VIRTIO_MMIO_POOL_LEN_HIGH);
+
+	return true;
+}
+
 static const struct virtio_config_ops virtio_mmio_config_ops = {
 	.get		= vm_get,
 	.set		= vm_set,
@@ -549,6 +561,7 @@ static const struct virtio_config_ops virtio_mmio_config_ops = {
 	.finalize_features = vm_finalize_features,
 	.bus_name	= vm_bus_name,
 	.get_shm_region = vm_get_shm_region,
+	.set_pool_region = vm_set_pool_region,
 	.synchronize_cbs = vm_synchronize_cbs,
 };
 

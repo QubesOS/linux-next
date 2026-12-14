@@ -96,6 +96,7 @@ struct virtqueue_info {
  * @set_vq_affinity: set the affinity for a virtqueue (optional).
  * @get_vq_affinity: get the affinity for a virtqueue (optional).
  * @get_shm_region: get a shared memory region based on the index.
+ * @set_pool_region: set a driver-allocated command pool region (optional).
  * @disable_vq_and_reset: reset a queue individually (optional).
  *	vq: the virtqueue
  *	Returns 0 on success or error status
@@ -135,6 +136,8 @@ struct virtio_config_ops {
 						 int index);
 	bool (*get_shm_region)(struct virtio_device *vdev,
 			       struct virtio_shm_region *region, u8 id);
+	bool (*set_pool_region)(struct virtio_device *vdev,
+				u64 base, u64 len);
 	int (*disable_vq_and_reset)(struct virtqueue *vq);
 	int (*enable_vq_after_reset)(struct virtqueue *vq);
 };
@@ -404,6 +407,14 @@ bool virtio_get_shm_region(struct virtio_device *vdev,
 	if (!vdev->config->get_shm_region)
 		return false;
 	return vdev->config->get_shm_region(vdev, region_out, id);
+}
+
+static inline bool virtio_set_pool_region(struct virtio_device *vdev,
+					  u64 base, u64 len)
+{
+	if (!vdev->config->set_pool_region)
+		return false;
+	return vdev->config->set_pool_region(vdev, base, len);
 }
 
 static inline bool virtio_is_little_endian(struct virtio_device *vdev)
