@@ -10,6 +10,7 @@
 
 #include <linux/dma-fence-unwrap.h>
 #include <linux/file.h>
+#include <linux/genalloc.h>
 #include <linux/sync_file.h>
 #include <linux/uaccess.h>
 
@@ -333,8 +334,15 @@ static void virtio_gpu_cleanup_submit(struct virtio_gpu_submit *submit)
 	virtio_gpu_free_syncobjs(submit->in_syncobjs, submit->num_in_syncobjs);
 	virtio_gpu_free_post_deps(submit->post_deps, submit->num_out_syncobjs);
 
-	if (!IS_ERR(submit->buf))
-		kvfree(submit->buf);
+	if (!IS_ERR(submit->buf) && submit->buf) {
+		if (virtio_gpu_pool_contains(submit->vgdev, submit->buf)) {
+			gen_pool_free(submit->vgdev->cmd_pool.var,
+				      (unsigned long)submit->buf,
+				      submit->exbuf->size);
+		} else {
+			kvfree(submit->buf);
+		}
+	}
 
 	if (submit->buflist)
 		virtio_gpu_array_put_free(submit->buflist);
@@ -417,9 +425,28 @@ static int virtio_gpu_init_submit(struct virtio_gpu_submit *submit,
 	if (err)
 		return err;
 
-	submit->buf = vmemdup_user(u64_to_user_ptr(exbuf->command), exbuf->size);
-	if (IS_ERR(submit->buf))
-		return PTR_ERR(submit->buf);
+	if (submit->vgdev->has_cmd_pool) {
+		void *buf;
+
+		buf = gen_pool_dma_alloc_align(submit->vgdev->cmd_pool.var,
+					       exbuf->size, NULL, 8);
+		if (buf) {
+			if (copy_from_user(buf,
+					   u64_to_user_ptr(exbuf->command),
+					   exbuf->size)) {
+				gen_pool_free(submit->vgdev->cmd_pool.var,
+					      (unsigned long)buf, exbuf->size);
+				return -EFAULT;
+			}
+			submit->buf = buf;
+		}
+	}
+	if (!submit->buf) {
+		submit->buf = vmemdup_user(u64_to_user_ptr(exbuf->command),
+					   exbuf->size);
+		if (IS_ERR(submit->buf))
+			return PTR_ERR(submit->buf);
+	}
 
 	if (exbuf->flags & VIRTGPU_EXECBUF_FENCE_FD_OUT) {
 		err = get_unused_fd_flags(O_CLOEXEC);

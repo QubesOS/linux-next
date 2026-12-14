@@ -202,6 +202,18 @@ struct virtio_gpu_vbuffer {
 
 	/* guest-bound transfer whose shmem backing needs a CPU sync */
 	bool sync_for_cpu;
+	bool vbuf_pool;
+	bool data_pool;
+	bool resp_pool;
+};
+
+struct virtio_gpu_cmd_pool {
+	void *base;
+	dma_addr_t dma;
+	size_t size;
+	struct page **pages;
+	struct gen_pool *fixed;
+	struct gen_pool *var;
 };
 
 struct virtio_gpu_output {
@@ -268,6 +280,7 @@ struct virtio_gpu_device {
 	struct virtio_gpu_queue cursorq;
 	bool vqs_released;
 	struct kmem_cache *vbufs;
+	struct virtio_gpu_cmd_pool cmd_pool;
 
 	atomic_t pending_commands;
 
@@ -292,6 +305,7 @@ struct virtio_gpu_device {
 	bool has_blob_alignment;
 	bool has_blob_ctx_id_fix;
 	bool has_blob_guest_shareable;
+	bool has_cmd_pool;
 	bool hibernated;
 	struct virtio_shm_region host_visible_region;
 	struct drm_mm host_visible_mm;
@@ -378,6 +392,10 @@ void virtio_gpu_array_put_free_work(struct work_struct *work);
 int virtio_gpu_alloc_vbufs(struct virtio_gpu_device *vgdev);
 void virtio_gpu_free_vbufs(struct virtio_gpu_device *vgdev);
 void virtio_gpu_reclaim_vbufs(struct virtio_gpu_device *vgdev);
+int virtio_gpu_alloc_cmd_pool(struct virtio_gpu_device *vgdev);
+void virtio_gpu_free_cmd_pool(struct virtio_gpu_device *vgdev);
+bool virtio_gpu_pool_contains(struct virtio_gpu_device *vgdev, const void *ptr);
+void *virtio_gpu_pool_dma(struct virtio_gpu_device *vgdev, const void *ptr);
 void virtio_gpu_cmd_create_resource(struct virtio_gpu_device *vgdev,
 				    struct virtio_gpu_object *bo,
 				    struct virtio_gpu_object_params *params,

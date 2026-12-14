@@ -264,6 +264,16 @@ int virtio_gpu_init(struct virtio_device *vdev, struct drm_device *dev)
 		DRM_WARN("VIRTIO_GPU_F_BLOB_GUEST_SHAREABLE "
 			 "without VIRTIO_GPU_F_BLOB_CTX_ID_FIX\n");
 
+	if (virtio_has_feature(vgdev->vdev, VIRTIO_GPU_F_QUBES_PAYLOAD_POOL)) {
+		ret = virtio_gpu_alloc_cmd_pool(vgdev);
+		if (!ret) {
+			vgdev->has_cmd_pool = true;
+		} else {
+			DRM_WARN("cmd pool unavailable (%d), "
+				 "falling back to slab vbufs\n", ret);
+		}
+	}
+
 	DRM_INFO("features: %cvirgl %cedid %cresource_blob %chost_visible",
 		 vgdev->has_virgl_3d    ? '+' : '-',
 		 vgdev->has_edid        ? '+' : '-',
@@ -346,6 +356,7 @@ err_scanouts:
 	virtio_gpu_free_vbufs(vgdev);
 err_vbufs:
 	vgdev->vdev->config->del_vqs(vgdev->vdev);
+	virtio_gpu_free_cmd_pool(vgdev);
 err_vqs:
 	dev->dev_private = NULL;
 	return ret;
@@ -387,6 +398,7 @@ void virtio_gpu_release(struct drm_device *dev)
 
 	virtio_gpu_modeset_fini(vgdev);
 	virtio_gpu_free_vbufs(vgdev);
+	virtio_gpu_free_cmd_pool(vgdev);
 	virtio_gpu_cleanup_cap_cache(vgdev);
 
 	if (vgdev->has_host_visible)

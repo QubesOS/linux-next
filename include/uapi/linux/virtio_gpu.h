@@ -83,6 +83,15 @@
  */
 #define VIRTIO_GPU_F_BLOB_GUEST_SHAREABLE 7
 
+/*
+ * NOT UPSTREAM:
+ * This feature indicates that the device registers a coherent pool/
+ * arena at probe time, to be used for fast payload allocation.
+ * The arena is announced to the device via the transport's pool
+ * region registers (see virtio_mmio.h) before queues go ready.
+ */
+#define VIRTIO_GPU_F_QUBES_PAYLOAD_POOL      27
+
 enum virtio_gpu_ctrl_type {
 	VIRTIO_GPU_UNDEFINED = 0,
 

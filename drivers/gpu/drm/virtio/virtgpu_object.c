@@ -24,6 +24,7 @@
  */
 
 #include <linux/dma-mapping.h>
+#include <linux/genalloc.h>
 #include <linux/moduleparam.h>
 
 #include <drm/drm_print.h>
@@ -217,7 +218,13 @@ static int virtio_gpu_object_shmem_init(struct virtio_gpu_device *vgdev,
 	else
 		*nents = pages->orig_nents;
 
-	*ents = kvmalloc_objs(struct virtio_gpu_mem_entry, *nents);
+	*ents = NULL;
+	if (vgdev->has_cmd_pool) {
+		*ents = gen_pool_dma_alloc_align(vgdev->cmd_pool.var,
+			sizeof(struct virtio_gpu_mem_entry) * *nents, NULL, 8);
+	}
+	if (!*ents)
+		*ents = kvmalloc_objs(struct virtio_gpu_mem_entry, *nents);
 	if (!(*ents)) {
 		DRM_ERROR("failed to allocate ent list\n");
 		return -ENOMEM;
@@ -312,7 +319,12 @@ int virtio_gpu_object_create(struct virtio_gpu_device *vgdev,
 err_put_objs:
 	virtio_gpu_array_put_free(objs);
 err_free_entry:
-	kvfree(ents);
+	if (virtio_gpu_pool_contains(vgdev, ents)) {
+		gen_pool_free(vgdev->cmd_pool.var, (unsigned long)ents,
+			      sizeof(*ents) * nents);
+	} else {
+		kvfree(ents);
+	}
 err_put_id:
 	virtio_gpu_resource_id_put(vgdev, bo->hw_res_handle);
 err_free_gem:
