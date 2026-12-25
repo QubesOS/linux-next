@@ -260,6 +260,9 @@ int virtio_gpu_init(struct virtio_device *vdev, struct drm_device *dev)
 	if (virtio_has_feature(vgdev->vdev, VIRTIO_GPU_F_BLOB_GUEST_SHAREABLE))
 		vgdev->has_blob_guest_shareable = true;
 
+	if (virtio_has_feature(vgdev->vdev, VIRTIO_GPU_F_QUBES_BLOB_READ))
+		vgdev->has_blob_read = true;
+
 	if (vgdev->has_blob_guest_shareable && !vgdev->has_blob_ctx_id_fix)
 		DRM_WARN("VIRTIO_GPU_F_BLOB_GUEST_SHAREABLE "
 			 "without VIRTIO_GPU_F_BLOB_CTX_ID_FIX\n");

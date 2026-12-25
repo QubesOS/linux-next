@@ -48,6 +48,7 @@ extern "C" {
 #define DRM_VIRTGPU_GET_CAPS  0x09
 #define DRM_VIRTGPU_RESOURCE_CREATE_BLOB 0x0a
 #define DRM_VIRTGPU_CONTEXT_INIT 0x0b
+#define DRM_VIRTGPU_RESOURCE_READ_BLOB 0x0c
 
 #define VIRTGPU_EXECBUF_FENCE_FD_IN	0x01
 #define VIRTGPU_EXECBUF_FENCE_FD_OUT	0x02
@@ -100,6 +101,7 @@ struct drm_virtgpu_execbuffer {
 #define VIRTGPU_PARAM_EXPLICIT_DEBUG_NAME 8 /* Ability to set debug name from userspace */
 #define VIRTGPU_PARAM_BLOB_ALIGNMENT 9 /* Device alignment requirements for blobs */
 #define VIRTGPU_PARAM_BLOB_GUEST_SHAREABLE 10 /* Guest-only blobs can USE_SHAREABLE with 3D ctx */
+#define VIRTGPU_PARAM_QUBES_BLOB_READ 11 /* DRM_VIRTGPU_RESOURCE_READ_BLOB */
 
 struct drm_virtgpu_getparam {
 	__u64 param;
@@ -208,6 +210,14 @@ struct drm_virtgpu_resource_create_blob {
 	__u32 pad2;
 };
 
+struct drm_virtgpu_resource_read_blob {
+	__u32 bo_handle;
+	__u32 pad;
+	__u64 offset;
+	__u64 size; /* in: bytes to read, 0 = rest of blob; out: bytes read */
+	__u64 data; /* userspace buffer, at least @size bytes */
+};
+
 #define VIRTGPU_CONTEXT_PARAM_CAPSET_ID       0x0001
 #define VIRTGPU_CONTEXT_PARAM_NUM_RINGS       0x0002
 #define VIRTGPU_CONTEXT_PARAM_POLL_RINGS_MASK 0x0003
@@ -274,6 +284,10 @@ struct drm_virtgpu_context_init {
 #define DRM_IOCTL_VIRTGPU_CONTEXT_INIT					\
 	DRM_IOWR(DRM_COMMAND_BASE + DRM_VIRTGPU_CONTEXT_INIT,		\
 		struct drm_virtgpu_context_init)
+
+#define DRM_IOCTL_VIRTGPU_RESOURCE_READ_BLOB				\
+	DRM_IOWR(DRM_COMMAND_BASE + DRM_VIRTGPU_RESOURCE_READ_BLOB,	\
+		struct drm_virtgpu_resource_read_blob)
 
 #if defined(__cplusplus)
 }

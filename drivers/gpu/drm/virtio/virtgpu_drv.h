@@ -27,6 +27,7 @@
 #define VIRTIO_DRV_H
 
 #include <linux/dma-direction.h>
+#include <linux/completion.h>
 #include <linux/virtio.h>
 #include <linux/virtio_ids.h>
 #include <linux/virtio_config.h>
@@ -183,6 +184,14 @@ struct virtio_gpu_fence {
 	struct list_head node;
 };
 
+struct virtio_gpu_blob_read_req {
+	struct completion done;
+	void *data;
+	u64 capacity;
+	u64 result;
+	int ret;
+};
+
 struct virtio_gpu_vbuffer {
 	char *buf;
 	int size;
@@ -194,6 +203,7 @@ struct virtio_gpu_vbuffer {
 	int resp_size;
 	virtio_gpu_resp_cb resp_cb;
 	void *resp_cb_data;
+	struct virtio_gpu_blob_read_req *blob_read;
 
 	struct virtio_gpu_object_array *objs;
 	struct list_head list;
@@ -305,6 +315,7 @@ struct virtio_gpu_device {
 	bool has_blob_alignment;
 	bool has_blob_ctx_id_fix;
 	bool has_blob_guest_shareable;
+	bool has_blob_read;
 	bool has_cmd_pool;
 	bool hibernated;
 	struct virtio_shm_region host_visible_region;
@@ -351,7 +362,7 @@ struct virtio_gpu_fpriv {
 };
 
 /* virtgpu_ioctl.c */
-#define DRM_VIRTIO_NUM_IOCTLS 12
+#define DRM_VIRTIO_NUM_IOCTLS 13
 extern struct drm_ioctl_desc virtio_gpu_ioctls[DRM_VIRTIO_NUM_IOCTLS];
 void virtio_gpu_create_context(struct drm_device *dev, struct drm_file *file);
 
@@ -500,6 +511,11 @@ int virtio_gpu_cmd_map(struct virtio_gpu_device *vgdev,
 
 void virtio_gpu_cmd_unmap(struct virtio_gpu_device *vgdev,
 			  struct virtio_gpu_object *bo);
+
+int virtio_gpu_cmd_resource_read_blob(struct virtio_gpu_device *vgdev,
+				      struct virtio_gpu_object *bo,
+				      u64 offset, u64 size,
+				      struct virtio_gpu_blob_read_req *req);
 
 void
 virtio_gpu_cmd_resource_create_blob(struct virtio_gpu_device *vgdev,

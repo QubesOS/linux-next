@@ -125,6 +125,9 @@ static int virtio_gpu_getparam_ioctl(struct drm_device *dev, void *data,
 	case VIRTGPU_PARAM_BLOB_GUEST_SHAREABLE:
 		value = vgdev->has_blob_guest_shareable ? 1 : 0;
 		break;
+	case VIRTGPU_PARAM_QUBES_BLOB_READ:
+		value = vgdev->has_blob_read ? 1 : 0;
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -226,6 +229,78 @@ static int virtio_gpu_resource_info_ioctl(struct drm_device *dev, void *data,
 
 	drm_gem_object_put(gobj);
 	return 0;
+}
+
+static int virtio_gpu_resource_read_blob_ioctl(struct drm_device *dev,
+					       void *data,
+					       struct drm_file *file)
+{
+	struct virtio_gpu_device *vgdev = dev->dev_private;
+	struct drm_virtgpu_resource_read_blob *args = data;
+	struct virtio_gpu_blob_read_req req = {};
+	struct virtio_gpu_object *bo;
+	struct drm_gem_object *gobj;
+	u64 offset, size;
+	void *buf;
+	int ret;
+
+	if (!vgdev->has_blob_read)
+		return -ENOSYS;
+
+	gobj = drm_gem_object_lookup(file, args->bo_handle);
+	if (!gobj)
+		return -ENOENT;
+	bo = gem_to_virtio_gpu_obj(gobj);
+
+	if (!bo->host3d_blob && !bo->guest_blob) {
+		ret = -EINVAL;
+		goto out_put;
+	}
+
+	offset = args->offset;
+	if (offset > bo->base.base.size) {
+		ret = -EINVAL;
+		goto out_put;
+	}
+
+	size = args->size;
+	if (size == 0 || size > bo->base.base.size - offset)
+		size = bo->base.base.size - offset;
+	if (size == 0) {
+		args->size = 0;
+		ret = 0;
+		goto out_put;
+	}
+
+	buf = kmalloc(size, GFP_KERNEL);
+	if (!buf) {
+		ret = -ENOMEM;
+		goto out_put;
+	}
+
+	init_completion(&req.done);
+	req.data = buf;
+	req.capacity = size;
+
+	ret = virtio_gpu_cmd_resource_read_blob(vgdev, bo, offset, size, &req);
+	if (ret)
+		goto out_free_buf;
+	virtio_gpu_notify(vgdev);
+
+	wait_for_completion(&req.done);
+
+	if (req.ret == 0) {
+		args->size = req.result;
+		if (copy_to_user(u64_to_user_ptr(args->data), buf, req.result))
+			req.ret = -EFAULT;
+	}
+	ret = req.ret;
+
+out_free_buf:
+	kfree(buf);
+out_put:
+	drm_gem_object_put(gobj);
+	return ret;
 }
 
 static int virtio_gpu_transfer_from_host_ioctl(struct drm_device *dev,
@@ -796,5 +871,9 @@ struct drm_ioctl_desc virtio_gpu_ioctls[DRM_VIRTIO_NUM_IOCTLS] = {
 			  DRM_RENDER_ALLOW),
 
 	DRM_IOCTL_DEF_DRV(VIRTGPU_CONTEXT_INIT, virtio_gpu_context_init_ioctl,
+			  DRM_RENDER_ALLOW),
+
+	DRM_IOCTL_DEF_DRV(VIRTGPU_RESOURCE_READ_BLOB,
+			  virtio_gpu_resource_read_blob_ioctl,
 			  DRM_RENDER_ALLOW),
 };

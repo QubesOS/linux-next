@@ -92,6 +92,14 @@
  */
 #define VIRTIO_GPU_F_QUBES_PAYLOAD_POOL      27
 
+/*
+ * NOT UPSTREAM:
+ * This feature indicates that the device supports
+ * VIRTIO_GPU_CMD_RESOURCE_READ_BLOB, allowing
+ * the guest to read back the contents of blob resources.
+ */
+#define VIRTIO_GPU_F_QUBES_BLOB_READ         26
+
 enum virtio_gpu_ctrl_type {
 	VIRTIO_GPU_UNDEFINED = 0,
 
@@ -110,6 +118,13 @@ enum virtio_gpu_ctrl_type {
 	VIRTIO_GPU_CMD_RESOURCE_ASSIGN_UUID,
 	VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB,
 	VIRTIO_GPU_CMD_SET_SCANOUT_BLOB,
+
+	/*
+	 * NOT UPSTREAM:
+	 * Vendor command, kept at the top of the 2D block so it stays
+	 * clear of the sequentially allocated upstream commands.
+	 */
+	VIRTIO_GPU_CMD_RESOURCE_READ_BLOB = 0x01f0,
 
 	/* 3d commands */
 	VIRTIO_GPU_CMD_CTX_CREATE = 0x0200,
@@ -135,6 +150,13 @@ enum virtio_gpu_ctrl_type {
 	VIRTIO_GPU_RESP_OK_EDID,
 	VIRTIO_GPU_RESP_OK_RESOURCE_UUID,
 	VIRTIO_GPU_RESP_OK_MAP_INFO,
+
+	/*
+	 * NOT UPSTREAM:
+	 * Vendor response, must stay below VIRTIO_GPU_RESP_ERR_UNSPEC
+	 * so the driver does not log it as an error.
+	 */
+	VIRTIO_GPU_RESP_OK_BLOB_DATA = 0x11f0,
 
 	/* error responses */
 	VIRTIO_GPU_RESP_ERR_UNSPEC = 0x1200,
@@ -483,6 +505,22 @@ struct virtio_gpu_resource_unmap_blob {
 	struct virtio_gpu_ctrl_hdr hdr;
 	__le32 resource_id;
 	__le32 padding;
+};
+
+/* VIRTIO_GPU_CMD_RESOURCE_READ_BLOB */
+struct virtio_gpu_resource_read_blob {
+	struct virtio_gpu_ctrl_hdr hdr;
+	__le32 resource_id;
+	__le32 padding;
+	__le64 offset;
+	__le64 size; /* 0 reads to the end of the blob */
+};
+
+/* VIRTIO_GPU_RESP_OK_BLOB_DATA */
+struct virtio_gpu_resp_blob_data {
+	struct virtio_gpu_ctrl_hdr hdr;
+	__le64 size; /* bytes of data following this struct */
+	__u8 data[];
 };
 
 #endif

@@ -28,6 +28,7 @@
 
 #include <linux/dma-mapping.h>
 #include <linux/genalloc.h>
+#include <linux/limits.h>
 #include <linux/moduleparam.h>
 #include <linux/vmalloc.h>
 #include <linux/virtio.h>
@@ -346,6 +347,10 @@ void virtio_gpu_reclaim_vbufs(struct virtio_gpu_device *vgdev)
 			virtio_gpu_array_put_free(vbuf->objs);
 		if (vbuf->resp_cb_data)
 			virtio_gpu_cleanup_object(vbuf->resp_cb_data);
+		if (vbuf->blob_read) {
+			vbuf->blob_read->ret = -ENODEV;
+			complete(&vbuf->blob_read->done);
+		}
 		free_vbuf(vgdev, vbuf);
 	}
 	while ((vbuf = virtqueue_detach_unused_buf(vgdev->cursorq.vq)))
@@ -1832,4 +1837,62 @@ void virtio_gpu_cmd_set_scanout_blob(struct virtio_gpu_device *vgdev,
 	cmd_p->r.y = cpu_to_le32(y);
 
 	virtio_gpu_queue_ctrl_buffer(vgdev, vbuf);
+}
+
+static void virtio_gpu_cmd_resource_read_blob_cb(struct virtio_gpu_device *vgdev,
+						 struct virtio_gpu_vbuffer *vbuf)
+{
+	struct virtio_gpu_blob_read_req *req = vbuf->blob_read;
+	struct virtio_gpu_resp_blob_data *resp =
+		(struct virtio_gpu_resp_blob_data *)vbuf->resp_buf;
+	u64 n;
+
+	if (le32_to_cpu(resp->hdr.type) == VIRTIO_GPU_RESP_OK_BLOB_DATA) {
+		n = le64_to_cpu(resp->size);
+		if (n > req->capacity)
+			n = req->capacity;
+		if (n > vbuf->resp_size - sizeof(*resp))
+			n = vbuf->resp_size - sizeof(*resp);
+		memcpy(req->data, resp->data, n);
+		req->result = n;
+		req->ret = 0;
+	} else {
+		req->ret = -EIO;
+	}
+	complete(&req->done);
+}
+
+int virtio_gpu_cmd_resource_read_blob(struct virtio_gpu_device *vgdev,
+				      struct virtio_gpu_object *bo,
+				      u64 offset, u64 size,
+				      struct virtio_gpu_blob_read_req *req)
+{
+	struct virtio_gpu_resource_read_blob *cmd_p;
+	struct virtio_gpu_resp_blob_data *resp_buf;
+	struct virtio_gpu_vbuffer *vbuf;
+	size_t resp_size;
+
+	if (size > INT_MAX - sizeof(*resp_buf))
+		return -EINVAL;
+
+	resp_size = sizeof(*resp_buf) + size;
+	resp_buf = kmalloc(resp_size, GFP_KERNEL);
+	if (!resp_buf)
+		return -ENOMEM;
+
+	cmd_p = virtio_gpu_alloc_cmd_resp(vgdev,
+					  virtio_gpu_cmd_resource_read_blob_cb,
+					  &vbuf, sizeof(*cmd_p), resp_size,
+					  resp_buf);
+	memset(cmd_p, 0, sizeof(*cmd_p));
+
+	cmd_p->hdr.type = cpu_to_le32(VIRTIO_GPU_CMD_RESOURCE_READ_BLOB);
+	cmd_p->resource_id = cpu_to_le32(bo->hw_res_handle);
+	cmd_p->offset = cpu_to_le64(offset);
+	cmd_p->size = cpu_to_le64(size);
+
+	vbuf->blob_read = req;
+
+	/* on failure the queue path has already freed vbuf and resp_buf */
+	return virtio_gpu_queue_ctrl_buffer(vgdev, vbuf);
 }
