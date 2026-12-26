@@ -126,6 +126,13 @@ i915_param_named(enable_debug_only_api, bool, 0400,
 		 "Enable support for unstable debug only userspace API. (default:false)");
 #endif
 
+i915_param_named(import_cache_coherency, bool, 0400,
+		 "Initialize cache coherency for imported dma-buf objects "
+		 "(default: true)");
+i915_param_named(import_cpu_domains, bool, 0400,
+		 "Use CPU read/write domains for imported dma-buf objects "
+		 "instead of GTT/0 (default: false)");
+
 static void _param_print_bool(struct drm_printer *p, const char *name,
 			      bool val)
 {

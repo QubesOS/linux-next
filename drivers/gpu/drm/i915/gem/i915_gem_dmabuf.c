@@ -284,6 +284,8 @@ struct drm_gem_object *i915_gem_prime_import(struct drm_device *dev,
 	static struct lock_class_key lock_class;
 	struct dma_buf_attachment *attach;
 	struct drm_i915_gem_object *obj;
+	struct drm_i915_private *i915 = to_i915(dev);
+	unsigned int cache_level;
 	int ret;
 
 	/* is this one of own objects? */
@@ -331,6 +333,19 @@ struct drm_gem_object *i915_gem_prime_import(struct drm_device *dev,
 	 */
 	obj->read_domains = I915_GEM_DOMAIN_GTT;
 	obj->write_domain = 0;
+
+	if (i915->params.import_cpu_domains) {
+		obj->read_domains = I915_GEM_DOMAIN_CPU;
+		obj->write_domain = I915_GEM_DOMAIN_CPU;
+	}
+
+	if (i915->params.import_cache_coherency) {
+		cache_level = HAS_LLC(i915) ||
+		              GRAPHICS_VER_FULL(i915) >= IP_VER(12, 70)
+		                    ? I915_CACHE_LLC
+		                    : I915_CACHE_NONE;
+		i915_gem_object_set_cache_coherency(obj, cache_level);
+	}
 
 	return &obj->base;
 
