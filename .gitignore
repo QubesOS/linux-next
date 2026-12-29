@@ -13,7 +13,6 @@
 .*
 *.a
 *.asn1.[ch]
-*.bc
 *.bin
 *.bz2
 *.c.[012]*.*
@@ -123,6 +122,7 @@ modules.order
 !.kunitconfig
 !.mailmap
 !.pylintrc
+!.qubesbuilder
 !.rustfmt.toml
 
 #
@@ -194,6 +194,3 @@ sphinx_*/
 
 # rustc error message long types
 *.long-type-*.txt
-
-# bc language scripts (not LLVM bitcode)
-!kernel/time/timeconst.bc

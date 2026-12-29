@@ -1,0 +1,195 @@
+%define variant qubes-dev
+%define plainrel @REL@
+%define upstream_version @VERSION@
+%define version %(echo %{upstream_version} | sed 's/-rc.*//')
+%define prerel %(echo %{upstream_version} | sed -n 's/$/./;s/.*-rc/0.rc/p')
+
+# '-' is not allowed in Release
+%define rel %{prerel}%{plainrel}.%(echo %{variant} | tr - _)%{?dist}
+%define kernelrelease %{version}-%{rel}.%{_arch}
+
+%define src_install_dir /usr/src/kernels/%{kernelrelease}
+%define vm_kernel %{version}-%{rel}
+%define vm_install_dir /var/lib/qubes/vm-kernels/%{vm_kernel}
+
+%define make_kernel %{__make} %{?_smp_mflags} KERNELRELEASE=%{kernelrelease}
+
+%global debug_package %{nil}
+# Stripping would drop module signatures
+%define __spec_install_post %{nil}
+
+Name:           kernel-%{variant}
+Version:        %{version}
+Release:        %{rel}
+Summary:        Qubes OS development kernel
+License:        GPL-2.0-only
+URL:            https://github.com/QubesOS/linux-next
+Source0:        linux-%{upstream_version}.tar.gz
+ExclusiveArch:  x86_64
+
+BuildRequires:  bc
+BuildRequires:  bindgen-cli
+BuildRequires:  bison
+BuildRequires:  busybox
+BuildRequires:  dracut
+BuildRequires:  elfutils-libelf-devel
+BuildRequires:  flex
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  gcc-plugin-devel
+BuildRequires:  kmod
+BuildRequires:  openssl
+BuildRequires:  openssl-devel
+BuildRequires:  perl
+BuildRequires:  python3
+BuildRequires:  qubes-kernel-vm-support
+BuildRequires:  rust
+BuildRequires:  rust-src
+BuildRequires:  rustfmt
+BuildRequires:  xxhash-devel
+
+Requires:       %{name}-modules = %{version}-%{release}
+Requires(post): dracut
+Requires:       qubes-core-dom0-linux-kernel-install
+Provides:       multiversion(kernel)
+Provides:       kernel = %{kernelrelease}
+Provides:       kernel-uname-r = %{kernelrelease}
+
+%description
+Qubes OS kernel built from the linux-next based development tree. It can be
+installed alongside the regular Qubes kernels.
+
+%package modules
+Summary:        Modules for the Qubes OS development kernel
+Requires(post): kmod
+Provides:       multiversion(kernel)
+Provides:       kernel-modules = %{kernelrelease}
+Provides:       kernel-modules-uname-r = %{kernelrelease}
+
+%description modules
+Kernel modules for %{name}.
+
+%package devel
+Summary:        Files for building modules against the Qubes OS development kernel
+AutoReqProv:    no
+Requires:       elfutils-libelf-devel
+Requires:       xxhash-libs
+Provides:       multiversion(kernel)
+Provides:       kernel-devel = %{kernelrelease}
+Provides:       kernel-devel-uname-r = %{kernelrelease}
+
+%description devel
+Headers and makefiles needed to build modules against %{name}.
+
+%package qubes-vm
+Summary:        Qubes OS development kernel for VMs
+Requires(post): %{name}-devel = %{version}-%{release}
+Requires(post): %{name}-modules = %{version}-%{release}
+Requires(post): qubes-core-dom0
+Requires(post): qubes-prepare-vm-kernel >= 2
+Conflicts:      xen-libs < 2001:4.17.5-5
+Provides:       kernel-qubes-vm = %{kernelrelease}
+
+%description qubes-vm
+%{name} for use in VMs.
+
+%prep
+%autosetup -n linux-%{upstream_version}
+qubes/gen-config qubes/config-base qubes/config-qubes
+scripts/config --set-str BUILD_SALT %{kernelrelease}
+
+%build
+%{make_kernel} all
+
+%install
+mkdir -p %{buildroot}/boot
+install -m 0644 arch/x86/boot/bzImage %{buildroot}/boot/vmlinuz-%{kernelrelease}
+install -m 0644 System.map %{buildroot}/boot/System.map-%{kernelrelease}
+install -m 0644 .config %{buildroot}/boot/config-%{kernelrelease}
+gzip -c9 Module.symvers > %{buildroot}/boot/symvers-%{kernelrelease}.gz
+# Reserve space for the initramfs generated on install
+truncate -s 20M %{buildroot}/boot/initramfs-%{kernelrelease}.img
+
+%{make_kernel} INSTALL_MOD_PATH=%{buildroot} modules_install vdso_install
+
+%{make_kernel} run-command \
+    KBUILD_RUN_COMMAND='${srctree}/scripts/package/install-extmod-build %{buildroot}%{src_install_dir}'
+ln -sfn %{src_install_dir} %{buildroot}/lib/modules/%{kernelrelease}/build
+
+# GCC plugins only work with the exact compiler they were built with
+sed 's/^\(CONFIG_GCC_PLUGIN.*\)=y/# \1 is not set/' .config > %{buildroot}%{src_install_dir}/.config
+sed -i '/^CONFIG_GCC_PLUGIN/d' %{buildroot}%{src_install_dir}/include/config/auto.conf
+sed -i '/^#define CONFIG_GCC_PLUGIN/d' %{buildroot}%{src_install_dir}/include/generated/autoconf.h
+
+mkdir -p %{buildroot}%{vm_install_dir}
+touch dracut.conf
+dracut --nomdadmconf --nolvmconf --no-hostonly \
+    --kmoddir %{buildroot}/lib/modules/%{kernelrelease} \
+    --modules "kernel-modules qubes-vm-simple busybox" \
+    --omit "nss-softokn extra-modules qubes-pciback qubes-udev" \
+    --conf dracut.conf --confdir /var/empty \
+    -d "xenblk xen-blkfront cdrom ext4 jbd2 crc16 dm_snapshot" \
+    %{buildroot}%{vm_install_dir}/initramfs %{kernelrelease}
+install -m 0644 arch/x86/boot/bzImage %{buildroot}%{vm_install_dir}/vmlinuz
+echo "root=/dev/mapper/dmroot ro nomodeset console=hvc0 rd_NO_PLYMOUTH rd.plymouth.enable=0 plymouth.enable=0 clocksource=tsc xen_privcmd.unrestricted xen_scrub_pages=0 " \
+    > %{buildroot}%{vm_install_dir}/default-kernelopts-common.txt
+touch %{buildroot}%{vm_install_dir}/memory-hotplug-supported
+truncate -s 500M %{buildroot}%{vm_install_dir}/modules.img
+
+# Regenerated by depmod on install
+rm -f %{buildroot}/lib/modules/%{kernelrelease}/modules.{alias,dep,symbols}{,.bin}
+
+%post modules
+/sbin/depmod -a %{kernelrelease}
+
+%posttrans
+/bin/kernel-install add %{kernelrelease} /boot/vmlinuz-%{kernelrelease} || exit $?
+
+%postun
+# The file is still there on reinstall
+if [ ! -e /boot/vmlinuz-%{kernelrelease} ]; then
+    /bin/kernel-install remove %{kernelrelease} || exit $?
+fi
+
+%post qubes-vm
+SOURCE_DATE_EPOCH=$(stat -c %%Y %{vm_install_dir}/initramfs)
+export SOURCE_DATE_EPOCH
+qubes-prepare-vm-kernel --modules-only --include-devel %{kernelrelease} %{vm_kernel}
+
+%preun qubes-vm
+# Two instances of the same version are present on reinstall
+if [ "$(rpm -q %{name}-qubes-vm-%{version}-%{release}.%{_arch} | wc -l)" -gt 1 ]; then
+    exit 0
+fi
+if [ "$(qubes-prefs -g default-kernel)" = "%{vm_kernel}" ]; then
+    echo "This kernel version is set as default VM kernel, cannot remove"
+    exit 1
+fi
+if qvm-ls --kernel | grep -qw "%{vm_kernel}"; then
+    echo "This kernel version is used by at least one VM, cannot remove"
+    exit 1
+fi
+
+%files
+/boot/vmlinuz-%{kernelrelease}
+/boot/System.map-%{kernelrelease}
+/boot/config-%{kernelrelease}
+/boot/symvers-%{kernelrelease}.gz
+%ghost /boot/initramfs-%{kernelrelease}.img
+
+%files modules
+/lib/modules/%{kernelrelease}
+
+%files devel
+%{src_install_dir}
+
+%files qubes-vm
+%dir %{vm_install_dir}
+%attr(0644, root, root) %{vm_install_dir}/initramfs
+%{vm_install_dir}/vmlinuz
+%{vm_install_dir}/default-kernelopts-common.txt
+%{vm_install_dir}/memory-hotplug-supported
+%ghost %attr(0644, root, root) %{vm_install_dir}/modules.img
+
+%changelog
+@CHANGELOG@
